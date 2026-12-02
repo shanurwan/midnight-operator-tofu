@@ -64,6 +64,12 @@ per-network sizes apply, the preset reaches the provisioning script, and an unkn
 rejected. CI also runs `tofu fmt`, `tofu validate`, shellcheck on the rendered provisioning
 script and Checkov.
 
+Live check on 2 Dec 2026, AWS ap-southeast-2, Preview (on `m7i-flex.large`, as the test account
+only runs free-tier types): cloud-init finished 136 s after boot with the data disk mounted, Docker
+on it and all nine containers up; the Midnight node had 5 peers and was syncing. From the
+internet only tcp/30333 answered; 22, 3001, 9944, 9615, 3000 and 5432 were closed. Then
+`tofu destroy` removed all seven resources.
+
 ## Known limits
 
 - One host per module call. A relay/validator split and key management for registered SPOs are
