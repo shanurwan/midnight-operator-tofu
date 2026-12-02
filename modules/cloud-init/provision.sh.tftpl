@@ -1,0 +1,48 @@
+#!/bin/bash
+# midnight-provision {disk|clone|up|down}: run by cloud-init and the midnight-stack unit.
+set -euo pipefail
+KIT_DIR="${kit_dir}"
+COMPOSE="-f compose-partner-chains.yml -f compose.yml%{ if monitoring } -f compose-monitoring.yml%{ endif }"
+
+case "$${1:-}" in
+disk)
+  # The data disk may attach after boot. Wait for a disk labelled midnight-data (a reboot or a
+  # replaced instance), or for a blank whole disk (first boot), which is then formatted.
+  dev=""
+  for _ in $(seq 120); do
+    blkid -L midnight-data >/dev/null 2>&1 && break
+    for d in $(lsblk -dpno NAME,TYPE | awk '$2=="disk"{print $1}'); do
+      if [ "$(lsblk -no NAME "$d" | wc -l)" -eq 1 ] && ! blkid "$d" >/dev/null 2>&1; then dev="$d"; break; fi
+    done
+    [ -n "$dev" ] && break
+    sleep 5
+  done
+  if [ -n "$dev" ]; then mkfs.ext4 -q -L midnight-data "$dev"; fi
+  blkid -L midnight-data >/dev/null 2>&1 || { echo "no data disk found" >&2; exit 1; }
+  mkdir -p "${data_mount}"
+  grep -q "LABEL=midnight-data" /etc/fstab || echo "LABEL=midnight-data ${data_mount} ext4 defaults,nofail,noatime 0 2" >> /etc/fstab
+  mount -a
+  ;;
+clone)
+  [ -d "$KIT_DIR/.git" ] || git clone --quiet "${kit_repo}" "$KIT_DIR"
+  git -C "$KIT_DIR" fetch --quiet origin "${kit_ref}"
+  git -C "$KIT_DIR" checkout --quiet --detach FETCH_HEAD
+  # .envrc generates the node key with "docker run -it", which fails without a TTY.
+  if [ ! -s "$KIT_DIR/midnight-node.privatekey" ]; then
+    docker run --rm docker.io/parity/subkey:latest generate-node-key 2>/dev/null | tail -1 > "$KIT_DIR/midnight-node.privatekey"
+    chmod 600 "$KIT_DIR/midnight-node.privatekey"
+  fi
+  sed -i 's/^export CFG_PRESET=.*/export CFG_PRESET=${network}/' "$KIT_DIR/.envrc"
+  ;;
+up|down)
+  cd "$KIT_DIR"
+  # .envrc is written for direnv; plain bash can source it.
+  set -a
+  # shellcheck disable=SC1091
+  source ./.envrc
+  set +a
+  # shellcheck disable=SC2086
+  if [ "$1" = up ]; then docker compose $COMPOSE up -d --remove-orphans; else docker compose $COMPOSE down; fi
+  ;;
+*) echo "usage: midnight-provision {disk|clone|up|down}" >&2; exit 2 ;;
+esac

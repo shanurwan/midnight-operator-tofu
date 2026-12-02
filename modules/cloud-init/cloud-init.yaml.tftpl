@@ -1,0 +1,38 @@
+#cloud-config
+# Provisions one Midnight node host: Docker on the data disk, the midnight-node-docker kit at a
+# pinned ref, the network preset, and the monitoring stack. Rendered by modules/cloud-init.
+package_update: true
+packages: [ca-certificates, curl, git, openssl, uuid-runtime, jq]
+
+write_files:
+  - path: /etc/docker/daemon.json
+    permissions: "0644"
+    content: |
+      {"data-root": "${data_mount}/docker", "log-driver": "local", "log-opts": {"max-size": "50m", "max-file": "5"}}
+  - path: /usr/local/sbin/midnight-provision
+    permissions: "0755"
+    content: |
+      ${indent(6, provision_script)}
+  - path: /etc/systemd/system/midnight-stack.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Midnight node stack (midnight-node-docker, ${network})
+      Requires=docker.service
+      After=docker.service network-online.target
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/usr/local/sbin/midnight-provision up
+      ExecStop=/usr/local/sbin/midnight-provision down
+      TimeoutStartSec=1800
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  - [sh, -c, "/usr/local/sbin/midnight-provision disk"]
+  - [sh, -c, "curl -fsSL https://get.docker.com | sh"]
+  - [systemctl, enable, --now, docker]
+  - [sh, -c, "/usr/local/sbin/midnight-provision clone"]
+  - [systemctl, daemon-reload]
+  - [systemctl, enable, --now, midnight-stack.service]

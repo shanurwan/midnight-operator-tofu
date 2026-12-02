@@ -1,0 +1,59 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  tofu:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        dir: [aws, gcp]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.9.0
+      - run: tofu fmt -check -recursive
+      - run: tofu init -backend=false -input=false
+        working-directory: ${{ matrix.dir }}
+      - run: tofu validate
+        working-directory: ${{ matrix.dir }}
+      - run: tofu test
+        working-directory: ${{ matrix.dir }}
+
+  provision-script:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.9.0
+      - name: Render the provisioning script and user data for each network
+        working-directory: modules/cloud-init
+        run: |
+          for net in preview preprod mainnet; do
+            printf 'network = "%s"\nkit_repo = "https://example.invalid/kit.git"\nkit_ref = "main"\n' "$net" > ci.auto.tfvars
+            tofu init -backend=false -input=false >/dev/null
+            tofu apply -auto-approve -input=false >/dev/null
+            tofu output -raw provision_script > "/tmp/provision-$net.sh"
+            tofu output -raw user_data > "/tmp/user-data-$net.yaml"
+          done
+      - run: shellcheck /tmp/provision-*.sh
+      - name: cloud-init schema
+        run: |
+          sudo apt-get install -y -qq cloud-init >/dev/null
+          for f in /tmp/user-data-*.yaml; do cloud-init schema --config-file "$f"; done
+
+  checkov:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: .
+          framework: terraform
+          quiet: true
